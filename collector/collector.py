@@ -8,7 +8,7 @@ from datetime import datetime
 
 # --- Configuration ---
 LASTFM_API_KEY = os.getenv("LASTFM_API_KEY")
-MUSIC_GENRES = os.getenv("MUSIC_GENRES", "electronic,pop,rock,hip-hop,jazz").split(',')
+MUSIC_GENRES_ENV = os.getenv("MUSIC_GENRES", "electronic,pop,rock,hip-hop,jazz")
 S3_ENDPOINT = os.getenv("S3_ENDPOINT", "http://minio:9000")
 S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "admin")
 S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "password123")
@@ -43,12 +43,23 @@ def get_all_lastfm_artists(genre):
             all_artists.extend(artists)
             total_pages = int(res.get('topartists', {}).get('@attr', {}).get('totalPages', 1))
             
-            if page >= total_pages or page >= 10: break # Safety cap at 10k artists
+            if page >= total_pages: break 
             page += 1
-            time.sleep(0.2)
+            time.sleep(0.1) # Tốc độ bàn thờ (Max speed)
         except: break
             
     return all_artists
+
+def get_top_genres():
+    """Tự động lấy Top 50 tags (thể loại) phổ biến nhất từ Last.fm"""
+    print("[*] Automatically fetching top 50 genres from Last.fm...")
+    url = f"http://ws.audioscrobbler.com/2.0/?method=tag.gettoptags&api_key={LASTFM_API_KEY}&format=json"
+    try:
+        res = requests.get(url).json()
+        tags = res.get('toptags', {}).get('tag', [])
+        return [t['name'] for t in tags[:50]]
+    except:
+        return ["electronic", "pop", "rock", "hip-hop", "jazz"]
 
 def get_artist_details(artist_name):
     try:
@@ -98,7 +109,13 @@ def run_pipeline():
     existing_mbids = load_existing_mbids()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     
-    for genre in MUSIC_GENRES:
+    # Xác định danh sách thể loại cần cào
+    if MUSIC_GENRES_ENV.lower() == "all":
+        genres_to_process = get_top_genres()
+    else:
+        genres_to_process = MUSIC_GENRES_ENV.split(',')
+    
+    for genre in genres_to_process:
         all_artists = get_all_lastfm_artists(genre)
         dim_batch = []
         fact_batch = []
@@ -136,7 +153,7 @@ def run_pipeline():
                 batch_count += 1
             
             if i % 20 == 0: print(f"    - Processed {i}/{len(all_artists)} artists for {genre}...")
-            time.sleep(0.2)
+            time.sleep(0.1) # Chạy tẹt ga theo yêu cầu
 
         # Final flush for genre
         if dim_batch or fact_batch:

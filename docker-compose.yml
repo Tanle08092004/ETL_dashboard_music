@@ -66,12 +66,12 @@ services:
     environment:
       - SUPERSET_SECRET_KEY=antigravity_secret_key_123
       - SQLALCHEMY_DATABASE_URI=sqlite:////var/lib/superset/superset.db
-      - PYTHONPATH=/app/pythonpath:/home/superset/.local/lib/python3.10/site-packages
+      - PYTHONPATH=/app/collector:/app/superset_home/.local/lib/python3.10/site-packages
     volumes:
       - ./data_v2/superset:/var/lib/superset
       - ./collector:/app/collector
     command: >
-      bash -c "pip install --user duckdb-engine duckdb pyarrow &&
+      bash -c "pip install duckdb-engine duckdb pyarrow sqlalchemy==1.4.54 &&
       superset db upgrade &&
       superset fab create-admin --username admin --firstname admin --lastname admin --email admin@example.com --password admin &&
       superset init &&
