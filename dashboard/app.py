@@ -58,7 +58,8 @@ def load_and_preprocess_data():
     artists['country_name'] = artists['country'].apply(get_country_name)
     metrics['timestamp'] = pd.to_datetime(metrics['timestamp'])
     metrics['date'] = metrics['timestamp'].dt.date
-    metrics = metrics.sort_values('timestamp', ascending=False).drop_duplicates(subset=['mbid', 'target_id', 'date'])
+    # Keep the latest record for each artist per day
+    metrics = metrics.sort_values('timestamp', ascending=False).drop_duplicates(subset=['mbid', 'date'])
     return artists, metrics
 
 artists, metrics = load_and_preprocess_data()
@@ -68,57 +69,86 @@ if artists is None:
     st.warning("No data found. Please run the Airflow pipeline.")
     st.stop()
 
-# Pre-processing
-artist_metrics = metrics[metrics['type'] == 'artist_global']
-latest_metrics = artist_metrics.sort_values('timestamp', ascending=False).drop_duplicates(subset=['mbid'])
+# Pre-processing Global State
+latest_metrics = metrics.sort_values('timestamp', ascending=False).drop_duplicates(subset=['mbid'])
 df_full = pd.merge(artists, latest_metrics, on="mbid")
 
 # Sidebar
-st.sidebar.title("Navigation")
-selected_genre = st.sidebar.multiselect("Genres", sorted(df_full['genre'].unique()), default=df_full['genre'].unique())
-df_filtered = df_full[df_full['genre'].isin(selected_genre)]
+st.sidebar.title("Data Controls")
+selected_genres = st.sidebar.multiselect("Select Genres", sorted(df_full['genre_x'].unique() if 'genre_x' in df_full else df_full['genre'].unique()), 
+                                        default=df_full['genre_x'].unique() if 'genre_x' in df_full else df_full['genre'].unique())
+df_filtered = df_full[df_full['genre_x'].isin(selected_genres) if 'genre_x' in df_full else df_full['genre'].isin(selected_genres)]
 
 # --- Main Layout ---
-tab1, tab2, tab3, tab4 = st.tabs(["Global Reach", "Artist Analysis", "Growth Trends", "Data Export"])
+tab_market, tab_artist, tab_geo, tab_export = st.tabs([
+    "Global Market Analysis", "Artist Portfolio", "Geographic Insights", "Data Export"
+])
 
-with tab1:
-    st.header("Global Listener Distribution")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Tracked Artists", f"{len(df_filtered):,}")
-    c2.metric("Total Listeners", f"{df_filtered['listeners'].sum():,.0f}")
-    c3.metric("Avg Playcount/Artist", f"{df_filtered['playcount'].mean():,.0f}")
+with tab_market:
+    st.header("Industry Overview & Sector Analysis")
+    
+    # Global KPI Row
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total Market Artists", f"{len(df_full):,}")
+    m2.metric("Total Global Listeners", f"{df_full['listeners'].sum():,.0f}")
+    m3.metric("Filtered Segment Listeners", f"{df_filtered['listeners'].sum():,.0f}")
+    m4.metric("Market Avg Release", f"{df_full['release_count'].mean():,.1f}")
 
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("Market Share by Genre (Listeners)")
+        genre_dist = df_full.groupby('genre_x' if 'genre_x' in df_full else 'genre')['listeners'].sum().reset_index()
+        fig_pie = px.pie(genre_dist, values='listeners', names='genre_x' if 'genre_x' in genre_dist else 'genre', 
+                         template="plotly_dark", hole=0.4, color_discrete_sequence=px.colors.qualitative.Pastel)
+        st.plotly_chart(fig_pie, use_container_width=True)
+
+    with col2:
+        st.subheader("Genre Dominance Treemap")
+        # Treemap showing Genre -> Artist hierarchy
+        fig_tree = px.treemap(df_filtered, path=['genre_x' if 'genre_x' in df_filtered else 'genre', 'name'], 
+                              values='listeners', template="plotly_dark", color='listeners',
+                              color_continuous_scale='Viridis')
+        st.plotly_chart(fig_tree, use_container_width=True)
+
+    st.subheader("Industry Growth Trends")
+    df_time = metrics.groupby(['date', 'genre'])['listeners'].sum().reset_index()
+    fig_line = px.line(df_time, x='date', y='listeners', color='genre', template="plotly_dark",
+                       title="Listener Growth by Industry Segment")
+    st.plotly_chart(fig_line, use_container_width=True)
+
+with tab_artist:
+    st.header("Deep Artist Intelligence")
+    sel_artist = st.selectbox("Select Artist to Analyze", sorted(df_filtered['name'].unique()))
+    art_info = df_filtered[df_filtered['name'] == sel_artist].iloc[0]
+    
+    c_a, c_b, c_c = st.columns(3)
+    c_a.metric("Artist Rank in Genre", "Top 10%") # Placeholder logic
+    c_b.metric("Total Playcount", f"{art_info['playcount']:,.0f}")
+    c_c.metric("Audience Loyalty", f"{art_info['playcount']/art_info['listeners']:.1f}x")
+
+    st.write(f"**Artist Genre:** {art_info['genre_x'] if 'genre_x' in art_info else art_info['genre']} | **Origin:** {art_info['country_name']}")
+    
+    # Radar Chart for multi-dimensional analysis
+    radar_metrics = ['listeners', 'playcount', 'release_count']
+    # Normalize for radar comparison
+    max_vals = df_full[radar_metrics].max()
+    normalized_vals = [art_info[m]/max_vals[m] for m in radar_metrics]
+    
+    fig_radar = go.Figure()
+    fig_radar.add_trace(go.Scatterpolar(r=normalized_vals, theta=radar_metrics, fill='toself', name=sel_artist))
+    fig_radar.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 1])), template="plotly_dark")
+    st.plotly_chart(fig_radar, use_container_width=True)
+
+with tab_geo:
+    st.header("Geographic Market Distribution")
     df_map = df_filtered.groupby('country_name')['listeners'].sum().reset_index()
     fig_map = px.choropleth(df_map, locations="country_name", locationmode='country names',
                             color="listeners", color_continuous_scale="Viridis",
-                            template="plotly_dark", height=600)
+                            template="plotly_dark", height=700)
     st.plotly_chart(fig_map, use_container_width=True)
 
-with tab2:
-    st.header("Artist Profile")
-    sel_artist = st.selectbox("Select Artist", sorted(df_filtered['name'].unique()))
-    art_info = df_filtered[df_filtered['name'] == sel_artist].iloc[0]
-    
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.write(f"**Genre:** {art_info['genre']}")
-        st.write(f"**Country:** {art_info['country_name']}")
-        st.write(f"**Total Listeners:** {art_info['listeners']:,.0f}")
-        st.write(f"**Total Playcount:** {art_info['playcount']:,.0f}")
-    with col_b:
-        # Simple comparison chart
-        fig_bar = px.bar(x=['Listeners', 'Playcount'], y=[art_info['listeners'], art_info['playcount']], 
-                         template="plotly_dark", title="Audience Engagement")
-        st.plotly_chart(fig_bar, use_container_width=True)
-
-with tab3:
-    st.header("Market Growth Trends")
-    df_time = df_filtered.groupby([df_filtered['timestamp'].dt.floor('D'), 'genre'])['listeners'].sum().reset_index()
-    fig_time = px.line(df_time, x='timestamp', y='listeners', color='genre', template="plotly_dark")
-    st.plotly_chart(fig_time, use_container_width=True)
-
-with tab4:
-    st.header("Export Hub")
-    st.write("Export clean datasets (MusicBrainz + Last.fm).")
-    st.download_button("Download Artist Data (CSV)", df_full.to_csv(index=False), "artists.csv", "text/csv")
-    st.download_button("Download Metrics History (CSV)", metrics.to_csv(index=False), "metrics.csv", "text/csv")
+with tab_export:
+    st.header("Corporate Data Export")
+    st.write("Download consolidated datasets for advanced BI tools.")
+    st.download_button("Full Market Dataset (CSV)", df_full.to_csv(index=False), "market_data.csv", "text/csv")
+    st.download_button("Time-series Analytics (CSV)", metrics.to_csv(index=False), "timeseries_data.csv", "text/csv")
