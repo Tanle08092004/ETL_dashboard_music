@@ -1,0 +1,80 @@
+services:
+  collector:
+    build: .
+    env_file: .env
+    volumes:
+      - ./data_v2:/app/data_v2
+      - ./collector:/app/collector
+
+  analyzer:
+    build: .
+    env_file: .env
+    volumes:
+      - ./collector:/app/collector
+    command: python collector/spark_processor.py
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  minio:
+    image: minio/minio
+    ports:
+      - "9010:9000"
+      - "9011:9001"
+    volumes:
+      - minio_data:/data
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password123
+    command: server /data --console-address ":9001"
+
+  airflow:
+    image: apache/airflow:2.10.2-python3.9
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./collector:/app/collector
+      - ./data_v2/airflow_home:/opt/airflow
+    env_file: .env
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - PYTHONPATH=/app
+    ports:
+      - "8080:8080"
+    command: >
+      bash -c "pip install requests pandas boto3 google-api-python-client pyarrow &&
+      airflow db init &&
+      airflow users create --username admin --firstname admin --lastname admin --role Admin --email admin@example.com --password admin &&
+      airflow standalone"
+
+  dashboard:
+    build: .
+    env_file: .env
+    volumes:
+      - ./dashboard:/app/dashboard
+    ports:
+      - "8501:8501"
+    command: streamlit run dashboard/app.py --server.address 0.0.0.0
+
+  superset:
+    image: apache/superset:latest
+    ports:
+      - "8088:8088"
+    env_file: .env
+    environment:
+      - SUPERSET_SECRET_KEY=antigravity_secret_key_123
+      - SQLALCHEMY_DATABASE_URI=sqlite:////var/lib/superset/superset.db
+    volumes:
+      - ./data_v2/superset:/var/lib/superset
+      - ./collector:/app/collector
+    command: >
+      bash -c "pip install duckdb-engine &&
+      superset db upgrade &&
+      superset fab create-admin --username admin --firstname admin --lastname admin --email admin@example.com --password admin &&
+      superset init &&
+      run-server.sh --port 8088"
+
+volumes:
+  minio_data:

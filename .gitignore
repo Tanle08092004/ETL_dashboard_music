@@ -1,0 +1,24 @@
+# Environments
+.env
+.venv/
+env/
+venv/
+
+# Data & Storage
+data_v2/
+*.parquet
+*.json
+!checkpoint.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Docker
+.docker/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,11 @@
+requests
+pandas
+pyarrow
+boto3
+google-api-python-client
+streamlit
+plotly
+s3fs
+duckdb
+duckdb-engine
+pycountry
